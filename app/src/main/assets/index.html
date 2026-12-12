@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Can Shooter 3D</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:#12082b;font-family:sans-serif;color:#fff}
+#stage{position:absolute;left:50%;top:50%;width:960px;height:480px;transform-origin:center}
+canvas{display:block;touch-action:none}
+button{border:0;border-radius:14px;color:#fff;font-weight:bold;font-size:20px;padding:12px 22px;background:linear-gradient(#4fc3ff,#1565c0);box-shadow:0 5px 0 #0a3a75}
+button:active{transform:translateY(4px);box-shadow:0 1px 0 #0a3a75}
+#fire{position:absolute;right:24px;bottom:18px;width:118px;height:118px;border-radius:50%;font-size:28px;background:radial-gradient(circle at 35% 30%,#ff8a80,#c62828);box-shadow:0 7px 0 #6d0f0f}
+#sliders{position:absolute;left:18px;bottom:14px;width:290px;background:rgba(0,0,0,.45);border-radius:16px;padding:8px 14px}
+#sliders label{font-size:14px;font-weight:bold;display:block}
+input[type=range]{width:100%;height:34px;accent-color:#ff5252}
+.top{position:absolute;top:10px;font-size:18px;padding:8px 14px}
+#menuBtn{left:12px}#soundBtn{right:12px}
+.screen{position:absolute;inset:0;background:rgba(15,5,40,.88);display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px}
+.screen.show{display:flex}
+h1{font-size:46px;color:#ffd54f;text-shadow:0 4px 0 #b36b00}
+#stars{font-size:80px;color:#ffd54f;letter-spacing:12px}
+#stars span{display:inline-block;animation:pop .5s backwards}
+#stars span:nth-child(2){animation-delay:.25s}#stars span:nth-child(3){animation-delay:.5s}
+@keyframes pop{from{transform:scale(0) rotate(-180deg)}}
+#grid{display:grid;grid-template-columns:repeat(10,72px);gap:8px;max-height:320px;overflow-y:auto;touch-action:pan-y;padding:4px}
+#grid button{padding:8px 0;font-size:18px}
+#grid button small{display:block;font-size:11px;color:#ffd54f;height:14px}
+#grid button:disabled{background:#555;box-shadow:0 5px 0 #333;color:#999}
+.row{display:flex;gap:18px}
+</style></head><body>
+<div id="stage">
+  <canvas id="c" width="960" height="480"></canvas>
+  <button class="top" id="menuBtn">☰ Levels</button>
+  <button class="top" id="soundBtn">🔊</button>
+  <div id="sliders">
+    <label>◀ Left / Right ▶<input type="range" id="yaw" min="-25" max="25" step="0.1" value="0"></label>
+    <label>▼ Down / Up ▲<input type="range" id="pitch" min="-13" max="11" step="0.1" value="-6"></label>
+  </div>
+  <button id="fire">FIRE</button>
+  <div class="screen show" id="menu"><h1>🎯 CAN SHOOTER 3D</h1><div id="grid"></div></div>
+  <div class="screen" id="result">
+    <h1 id="title"></h1><div id="stars"></div><p id="msg"></p>
+    <div class="row"><button id="levelsBtn">Levels</button><button id="retryBtn">Restart</button><button id="nextBtn">Next ▶</button></div>
+  </div>
+</div>
+<script src="levels.js"></script>
+<script src="game.js"></script>
+</body></html>
