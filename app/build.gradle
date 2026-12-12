@@ -1,8 +1,11 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+}
 
 android {
     namespace 'com.game.canshooter'
     compileSdk 35
+
     defaultConfig {
         applicationId 'com.game.canshooter'
         minSdk 24
@@ -10,7 +13,7 @@ android {
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger() + 10)
         versionName '2.0'
     }
-    // Same signing key on every build, so updates install over the old app and keep progress
+
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -19,8 +22,19 @@ android {
             keyPassword 'android'
         }
     }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-ads:25.5.0'
 }

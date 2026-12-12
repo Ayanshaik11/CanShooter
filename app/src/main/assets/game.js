@@ -196,6 +196,7 @@ function hud(){
   $('ammo').textContent=new Array(bullets+1).join('▮');
 }
 function start(n,isDaily){
+  if(window.AndroidAds)AndroidAds.setBannerVisible(false);
   level=n;daily=!!isDaily;R=rules(n,daily);world=World(buildCans(R.spec));bullet=null;bullets=R.bullets;used=0;
   bits=[];texts=[];rings=[];confetti=[];t=0;pt=0;off=0;endT=0;state='play';bought=false;downCount=0;slow=0;hintPt=null;
   if(!daily&&store.get('fail'+n,0)>=2)hintPt=predict([R.sol[0],R.sol[1]]).p;
@@ -206,6 +207,7 @@ function start(n,isDaily){
 }
 function closeScreens(){['menu','result','armory'].forEach(function(i){$(i).classList.remove('show');});}
 function menu(){
+  if(window.AndroidAds)AndroidAds.setBannerVisible(true);
   state='menu';closeScreens();var g=$('grid');g.innerHTML='';var total=0,cur;
   for(var i=1;i<=TOTAL_LEVELS;i++){
     var b=document.createElement('button'),s=starsOf(i);total+=s;b.disabled=i>unlocked;if(i%10===0)b.className='boss';
@@ -224,6 +226,7 @@ function dailyReward(){
   $('gift').textContent='🎁 Day '+days+' reward: +'+gift+' coins';setTimeout(function(){$('gift').textContent='';},5000);
 }
 function armory(){
+  if(window.AndroidAds)AndroidAds.setBannerVisible(true);
   state='menu';closeScreens();$('armory').classList.add('show');$('money').textContent='🪙 '+coins;
   var g=$('guns');g.innerHTML='';
   WEAPONS.forEach(function(w,i){
@@ -235,6 +238,7 @@ function armory(){
   });
 }
 function finish(win){
+  if(window.AndroidAds)AndroidAds.setBannerVisible(false);
   state='end';var stars=0,reward=0,msg;
   if(win){
     stars=used<=R.par?3:used===R.par+1?2:1;streak++;
@@ -260,6 +264,7 @@ function finish(win){
   $('msg').textContent=msg;
   $('nextBtn').style.display=win&&!daily&&level<TOTAL_LEVELS?'':'none';
   $('moreBtn').style.display=!win&&!bought&&coins>=40?'':'none';
+  $('watchAdBtn').style.display=!win&&!bought?'':'none';
   $('skipBtn').style.display=!win&&!daily&&level===unlocked&&level<TOTAL_LEVELS&&store.get('fail'+level,0)>=4&&coins>=150?'':'none';
   $('result').classList.add('show');
 }
@@ -387,9 +392,37 @@ $('top').onpointermove=function(e){
 $('fire').onpointerdown=fire;
 $('menuBtn').onclick=$('levelsBtn').onclick=$('backBtn').onclick=menu;
 $('retryBtn').onclick=function(){start(level,daily);};
-$('nextBtn').onclick=function(){start(level+1,false);};
+$('nextBtn').onclick=function(){
+  if(level%3===0 && window.AndroidAds){
+    window.AndroidAds.showInterstitial();
+  }else{
+    start(level+1,false);
+  }
+};
+window.continueAfterInterstitial=function(){
+  start(level+1,false);
+};
+window.rewardedAdUnavailable=function(){
+  var b=$('watchAdBtn');
+  b.textContent='Ad not ready — try again';
+  b.disabled=true;
+  setTimeout(function(){
+    b.textContent='▶ Watch Ad +1 Bullet';
+    b.disabled=false;
+  },2500);
+};
+window.rewardExtraBullet=function(){
+  if(state!=='end'||bought)return;
+  bought=true;
+  bullets=1;
+  state='play';
+  endT=0;
+  closeScreens();
+  hud();
+};
 $('armoryBtn').onclick=armory;
 $('dailyBtn').onclick=function(){start(21+today()*7919%79,true);};
+$('watchAdBtn').onclick=function(){if(window.AndroidAds)AndroidAds.showRewarded();};
 $('moreBtn').onclick=function(){addCoins(-40);bought=true;bullets=1;state='play';endT=0;closeScreens();hud();};
 $('skipBtn').onclick=function(){addCoins(-150);unlocked=level+1;store.set('unlocked',unlocked);start(unlocked,false);};
 $('soundBtn').textContent=soundOn?'🔊':'🔇';
