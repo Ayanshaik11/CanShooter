@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     private LinearLayout layout;
 
     private static final String BANNER_ID =
-        "ca-app-pub-3940256099942544/9214589741";
+        "ca-app-pub-6567537003608637/7939215984";
 
     private static final String INTERSTITIAL_ID =
         "ca-app-pub-3940256099942544/1033173712";
