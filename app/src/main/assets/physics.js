@@ -196,8 +196,8 @@ function flyBullet(W,b,dt){
   b.p=add(b.p,mul(d,hit.t));
   return {can:can,point:b.p.slice(),normal:rot(can.R,hit.n)};
 }
-function strike(W,h,vel){
-  var c=h.can,r=sub(h.point,c.p),P=mul(norm(vel),PUNCH);
+function strike(W,h,vel,power){
+  var c=h.can,r=sub(h.point,c.p),P=mul(norm(vel),PUNCH*(power||1));
   c.v=add(c.v,mul(P,c.im));c.w=add(c.w,invI(c,cross(r,P)));
   c.holes.push({p:irot(c.R,r),n:irot(c.R,h.normal)});
   W.awake=true;W.quiet=0;W.time=0;
