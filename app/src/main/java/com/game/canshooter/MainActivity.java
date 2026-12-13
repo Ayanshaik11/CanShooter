@@ -48,10 +48,10 @@ public class MainActivity extends Activity {
     // ---------- Unity Ads (main network) ----------
     // Paste the Game ID (Android) from the Unity dashboard. While it still says PASTE...
     // Unity is skipped and Start.io is used alone.
-    private static final String UNITY_GAME_ID = "5123456";
-    private static final String UNITY_INTERSTITIAL = "Interstitial_Android";
-    private static final String UNITY_REWARDED = "Rewarded_Android";
-    private static final String UNITY_BANNER = "Banner_Android";
+    private static final String UNITY_GAME_ID = "800527110";
+    private static final String UNITY_INTERSTITIAL = "BP_Interstitial_Android";
+    private static final String UNITY_REWARDED = "BP_Rewarded_Android";
+    private static final String UNITY_BANNER = "BP_Banner_Android";
     private static final boolean UNITY_TEST = false;
 
     // ---------- Start.io (backup network) ----------
