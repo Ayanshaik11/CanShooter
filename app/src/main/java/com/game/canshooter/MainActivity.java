@@ -8,17 +8,20 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import com.startapp.sdk.ads.banner.Banner;
 import com.startapp.sdk.ads.banner.BannerListener;
@@ -29,25 +32,51 @@ import com.startapp.sdk.adsbase.VideoListener;
 import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener;
 import com.startapp.sdk.adsbase.adlisteners.AdEventListener;
 
-public class MainActivity extends Activity {
+import com.unity3d.ads.IUnityAdsInitializationListener;
+import com.unity3d.ads.IUnityAdsLoadListener;
+import com.unity3d.ads.IUnityAdsShowListener;
+import com.unity3d.ads.UnityAds;
+import com.unity3d.ads.UnityAdsShowOptions;
+import com.unity3d.services.banners.BannerErrorInfo;
+import com.unity3d.services.banners.BannerView;
+import com.unity3d.services.banners.UnityBannerSize;
 
-    // Start.io App ID (portal.start.io). Set TEST_ADS to true only while testing.
-    private static final String START_IO_APP_ID = "211611742";
-    private static final boolean TEST_ADS = false;
-    // Small status line at the bottom of the screen. Set to false once ads work.
-    private static final boolean SHOW_DEBUG = true;
-    private static final long APP_OPEN_COOLDOWN_MS = 3 * 60 * 1000L;
+public class MainActivity extends Activity {
 
     private static final String TAG = "CanShooterAds";
 
+    // ---------- Unity Ads (main network) ----------
+    // Paste the Game ID (Android) from the Unity dashboard. While it still says PASTE...
+    // Unity is skipped and Start.io is used alone.
+    private static final String UNITY_GAME_ID = "5123456";
+    private static final String UNITY_INTERSTITIAL = "Interstitial_Android";
+    private static final String UNITY_REWARDED = "Rewarded_Android";
+    private static final String UNITY_BANNER = "Banner_Android";
+    private static final boolean UNITY_TEST = false;
+
+    // ---------- Start.io (backup network) ----------
+    private static final String START_IO_APP_ID = "211611742";
+    private static final boolean START_TEST = false;
+
+    // Small status line at the bottom of the screen. Set to false when ads work.
+    private static final boolean SHOW_DEBUG = true;
+
+    private static final long RETURN_AD_COOLDOWN_MS = 3 * 60 * 1000L;
+
     private WebView web;
+    private FrameLayout bannerBox;
     private TextView dbg;
     private final Map<String, String> dbgMap = new LinkedHashMap<>();
-    private Banner banner;
-    private StartAppAd interstitial, rewarded, appOpen;
-    private boolean interstitialReady, rewardedReady, appOpenReady;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private int failInterstitial, failRewarded, failAppOpen;
+
+    private boolean unityOn;
+    private volatile boolean unityInit;
+    private volatile boolean uIntReady, uRewReady, sIntReady, sRewReady;
+    private StartAppAd sInt, sRew;
+    private int fuInt, fuRew, fsInt, fsRew;
+    private BannerView unityBanner;
+    private Banner startBanner;
+    private boolean startBannerAdded;
     private long lastFullScreenAt;
     private boolean showingAd, wasAway;
 
@@ -69,18 +98,8 @@ public class MainActivity extends Activity {
         layout.addView(web, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        StartAppSDK.initParams(this, START_IO_APP_ID).setReturnAdsEnabled(false).init();
-        StartAppSDK.setTestAdsEnabled(TEST_ADS);
-        Log.d(TAG, "Start.io init: appId=" + START_IO_APP_ID + " testAds=" + TEST_ADS);
-
-        banner = new Banner(this);
-        banner.setBannerListener(new BannerListener() {
-            @Override public void onReceiveAd(View v) { Log.d(TAG, "BANNER received"); st("BANNER", "ok"); }
-            @Override public void onFailedToReceiveAd(View v) { Log.e(TAG, "BANNER failed to load"); st("BANNER", "FAILED"); }
-            @Override public void onImpression(View v) { Log.d(TAG, "BANNER impression"); st("BANNER", "shown"); }
-            @Override public void onClick(View v) { Log.d(TAG, "BANNER clicked"); }
-        });
-        layout.addView(banner, new LinearLayout.LayoutParams(
+        bannerBox = new FrameLayout(this);
+        layout.addView(bannerBox, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         if (SHOW_DEBUG) {
@@ -88,138 +107,53 @@ public class MainActivity extends Activity {
             dbg.setTextSize(10);
             dbg.setTextColor(0xFFFFFFFF);
             dbg.setBackgroundColor(0xAA000000);
-            dbg.setSingleLine(false);
-            dbg.setMaxLines(3);
+            dbg.setMaxLines(4);
             layout.addView(dbg, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            st("INIT", "testAds=" + TEST_ADS + " id=" + START_IO_APP_ID);
         }
 
         setContentView(layout);
         web.loadUrl("file:///android_asset/index.html");
-        loadInterstitial();
-        loadRewarded();
-        loadAppOpen();
-    }
 
-    private boolean online() {
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        Network n = cm.getActiveNetwork();
-        if (n == null) return false;
-        NetworkCapabilities c = cm.getNetworkCapabilities(n);
-        return c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-    }
+        unityOn = UNITY_GAME_ID.matches("\\d+");
+        st("MODE", unityOn ? "Unity + Start.io backup" : "Start.io only (no Unity ID yet)");
 
-    private void js(String code) {
-        web.post(() -> web.evaluateJavascript(code, null));
-    }
+        // Start.io (backup)
+        StartAppSDK.setTestAdsEnabled(START_TEST);
+        StartAppSDK.initParams(this, START_IO_APP_ID).setReturnAdsEnabled(false).init();
+        loadStartInt();
+        loadStartRew();
 
-    private class Bridge {
-        @JavascriptInterface
-        public boolean isOnline() {
-            return online();
-        }
-
-        // Start.io shows its own consent dialog where the law needs one
-        @JavascriptInterface
-        public boolean privacyRequired() {
-            return false;
-        }
-
-        @JavascriptInterface
-        public void showPrivacy() { }
-
-        @JavascriptInterface
-        public void setBannerVisible(boolean visible) {
-            runOnUiThread(() -> banner.setVisibility(visible ? View.VISIBLE : View.GONE));
-        }
-
-        @JavascriptInterface
-        public void showInterstitial() {
-            runOnUiThread(() -> {
-                if (!interstitialReady) {
-                    Log.d(TAG, "INTERSTITIAL show skipped: not ready");
-                    js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
-                    loadInterstitial();
-                    return;
-                }
-                StartAppAd ad = interstitial;
-                interstitialReady = false;
-                showingAd = true;
-                boolean started = ad.showAd(new AdDisplayListener() {
-                    private boolean finished;
-                    @Override public void adHidden(Ad a) { Log.d(TAG, "INTERSTITIAL hidden"); done(); }
-                    @Override public void adNotDisplayed(Ad a) { Log.e(TAG, "INTERSTITIAL not displayed: " + err(a)); done(); }
-                    @Override public void adDisplayed(Ad a) { Log.d(TAG, "INTERSTITIAL displayed"); }
-                    @Override public void adClicked(Ad a) { Log.d(TAG, "INTERSTITIAL clicked"); }
-                    private void done() {
-                        if (finished) return;
-                        finished = true;
-                        showingAd = false;
-                        lastFullScreenAt = SystemClock.elapsedRealtime();
-                        js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
-                        loadInterstitial();
-                    }
-                });
-                if (!started) {
-                    showingAd = false;
-                    js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
-                    loadInterstitial();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void showRewarded(final String tag) {
-            // only the tags the game really uses are passed back to JavaScript
-            final String safe = "daily".equals(tag) ? "daily" : "bullet";
-            runOnUiThread(() -> {
-                if (!rewardedReady) {
-                    Log.d(TAG, "REWARDED show skipped: not ready");
-                    js("window.onRewardFail && window.onRewardFail()");
-                    loadRewarded();
-                    return;
-                }
-                StartAppAd ad = rewarded;
-                rewardedReady = false;
-                final boolean[] earned = {false};
-                ad.setVideoListener(new VideoListener() {
-                    @Override public void onVideoCompleted() { earned[0] = true; Log.d(TAG, "REWARDED video completed"); }
-                });
-                showingAd = true;
-                boolean started = ad.showAd(new AdDisplayListener() {
-                    private boolean finished;
-                    @Override public void adHidden(Ad a) {
-                        if (finished) return;
-                        finished = true;
-                        Log.d(TAG, "REWARDED hidden, earned=" + earned[0]);
-                        showingAd = false;
-                        lastFullScreenAt = SystemClock.elapsedRealtime();
-                        if (earned[0]) js("window.onReward && window.onReward('" + safe + "')");
-                        else js("window.onRewardFail && window.onRewardFail()");
-                        loadRewarded();
-                    }
-                    @Override public void adNotDisplayed(Ad a) {
-                        if (finished) return;
-                        finished = true;
-                        Log.e(TAG, "REWARDED not displayed: " + err(a));
-                        showingAd = false;
-                        js("window.onRewardFail && window.onRewardFail()");
-                        loadRewarded();
-                    }
-                    @Override public void adDisplayed(Ad a) { }
-                    @Override public void adClicked(Ad a) { }
-                });
-                if (!started) {
-                    showingAd = false;
-                    js("window.onRewardFail && window.onRewardFail()");
-                    loadRewarded();
-                }
-            });
+        // Unity (main)
+        if (unityOn) {
+            UnityAds.initialize(getApplicationContext(), UNITY_GAME_ID, UNITY_TEST,
+                    new IUnityAdsInitializationListener() {
+                        @Override public void onInitializationComplete() {
+                            Log.i(TAG, "Unity initialized");
+                            runOnUiThread(() -> {
+                                unityInit = true;
+                                st("UNITY", "init ok");
+                                addUnityBanner();
+                                loadUnityInt();
+                                loadUnityRew();
+                            });
+                        }
+                        @Override public void onInitializationFailed(
+                                UnityAds.UnityAdsInitializationError error, String message) {
+                            Log.e(TAG, "Unity init failed: " + error + " " + message);
+                            st("UNITY", "init FAILED " + error + " " + message);
+                            runOnUiThread(() -> addStartBanner());
+                        }
+                    });
+        } else {
+            addStartBanner();
         }
     }
+
+    // ---------- small helpers ----------
 
     private void st(final String key, final String val) {
+        Log.d(TAG, key + ": " + val);
         if (!SHOW_DEBUG) return;
         runOnUiThread(() -> {
             dbgMap.put(key, val);
@@ -241,86 +175,289 @@ public class MainActivity extends Activity {
         return Math.min(30000L * Math.max(1, fails), 5 * 60 * 1000L);
     }
 
-    private void loadInterstitial() {
-        interstitialReady = false;
-        Log.d(TAG, "INTERSTITIAL load requested"); st("INT", "loading");
-        interstitial = new StartAppAd(this);
-        interstitial.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { interstitialReady = true; failInterstitial = 0; Log.d(TAG, "INTERSTITIAL received"); st("INT", "ok"); }
-            @Override public void onFailedToReceiveAd(Ad ad) {
-                interstitialReady = false;
-                failInterstitial++;
-                Log.e(TAG, "INTERSTITIAL failed (#" + failInterstitial + "): " + err(ad));
-                st("INT", "fail#" + failInterstitial + " " + err(ad));
-                handler.postDelayed(() -> loadInterstitial(), retryDelay(failInterstitial));
+    private boolean online() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        Network n = cm.getActiveNetwork();
+        if (n == null) return false;
+        NetworkCapabilities c = cm.getNetworkCapabilities(n);
+        return c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private void js(String code) {
+        web.post(() -> web.evaluateJavascript(code, null));
+    }
+
+    // ---------- banners ----------
+
+    private void addUnityBanner() {
+        if (unityBanner != null) return;
+        unityBanner = new BannerView(this, UNITY_BANNER, new UnityBannerSize(320, 50));
+        unityBanner.setListener(new BannerView.IListener() {
+            public void onBannerLoaded(BannerView b) { st("BANNER", "unity ok"); }
+            public void onBannerShown(BannerView b) { st("BANNER", "unity shown"); }
+            public void onBannerClick(BannerView b) { }
+            public void onBannerFailedToLoad(BannerView b, BannerErrorInfo e) {
+                st("BANNER", "unity FAILED " + (e == null ? "" : e.errorMessage) + " -> start.io");
+                runOnUiThread(() -> addStartBanner());
+            }
+            public void onBannerLeftApplication(BannerView b) { }
+        });
+        bannerBox.addView(unityBanner, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL));
+        unityBanner.load();
+    }
+
+    private void addStartBanner() {
+        if (startBannerAdded) return;
+        startBannerAdded = true;
+        startBanner = new Banner(this);
+        startBanner.setBannerListener(new BannerListener() {
+            @Override public void onReceiveAd(View v) { st("BANNER", "start.io ok"); }
+            @Override public void onFailedToReceiveAd(View v) { st("BANNER", "start.io FAILED"); }
+            @Override public void onImpression(View v) { st("BANNER", "start.io shown"); }
+            @Override public void onClick(View v) { }
+        });
+        bannerBox.addView(startBanner, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL));
+    }
+
+    // ---------- loading ----------
+
+    private void loadUnityInt() {
+        if (!unityInit) return;
+        uIntReady = false;
+        UnityAds.load(UNITY_INTERSTITIAL, new IUnityAdsLoadListener() {
+            @Override public void onUnityAdsAdLoaded(String id) { uIntReady = true; fuInt = 0; st("U-INT", "ok"); }
+            @Override public void onUnityAdsFailedToLoad(String id, UnityAds.UnityAdsLoadError e, String m) {
+                uIntReady = false; fuInt++;
+                st("U-INT", "fail#" + fuInt + " " + e + " " + m);
+                handler.postDelayed(() -> loadUnityInt(), retryDelay(fuInt));
             }
         });
     }
 
-    private void loadRewarded() {
-        rewardedReady = false;
-        Log.d(TAG, "REWARDED load requested"); st("REW", "loading");
-        rewarded = new StartAppAd(this);
-        rewarded.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { rewardedReady = true; failRewarded = 0; Log.d(TAG, "REWARDED received"); st("REW", "ok"); }
-            @Override public void onFailedToReceiveAd(Ad ad) {
-                rewardedReady = false;
-                failRewarded++;
-                Log.e(TAG, "REWARDED failed (#" + failRewarded + "): " + err(ad));
-                st("REW", "fail#" + failRewarded + " " + err(ad));
-                handler.postDelayed(() -> loadRewarded(), retryDelay(failRewarded));
+    private void loadUnityRew() {
+        if (!unityInit) return;
+        uRewReady = false;
+        UnityAds.load(UNITY_REWARDED, new IUnityAdsLoadListener() {
+            @Override public void onUnityAdsAdLoaded(String id) { uRewReady = true; fuRew = 0; st("U-REW", "ok"); }
+            @Override public void onUnityAdsFailedToLoad(String id, UnityAds.UnityAdsLoadError e, String m) {
+                uRewReady = false; fuRew++;
+                st("U-REW", "fail#" + fuRew + " " + e + " " + m);
+                handler.postDelayed(() -> loadUnityRew(), retryDelay(fuRew));
             }
         });
     }
 
-    private void loadAppOpen() {
-        appOpenReady = false;
-        Log.d(TAG, "APPOPEN load requested");
-        appOpen = new StartAppAd(this);
-        appOpen.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { appOpenReady = true; failAppOpen = 0; Log.d(TAG, "APPOPEN received"); st("OPEN", "ok"); }
+    private void loadStartInt() {
+        sIntReady = false;
+        sInt = new StartAppAd(this);
+        sInt.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
+            @Override public void onReceiveAd(Ad ad) { sIntReady = true; fsInt = 0; st("S-INT", "ok"); }
             @Override public void onFailedToReceiveAd(Ad ad) {
-                appOpenReady = false;
-                failAppOpen++;
-                Log.e(TAG, "APPOPEN failed (#" + failAppOpen + "): " + err(ad));
-                st("OPEN", "fail#" + failAppOpen + " " + err(ad));
-                handler.postDelayed(() -> loadAppOpen(), retryDelay(failAppOpen));
+                sIntReady = false; fsInt++;
+                st("S-INT", "fail#" + fsInt + " " + err(ad));
+                handler.postDelayed(() -> loadStartInt(), retryDelay(fsInt));
             }
         });
     }
 
-    // Shown only when the player comes back to the game, never on top of another ad,
-    // and not more than once every few minutes
-    private void showAppOpen() {
-        boolean cooled = lastFullScreenAt == 0
-                || SystemClock.elapsedRealtime() - lastFullScreenAt > APP_OPEN_COOLDOWN_MS;
-        if (!appOpenReady || !cooled || showingAd) {
-            if (!appOpenReady) loadAppOpen();
-            return;
+    private void loadStartRew() {
+        sRewReady = false;
+        sRew = new StartAppAd(this);
+        sRew.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, new AdEventListener() {
+            @Override public void onReceiveAd(Ad ad) { sRewReady = true; fsRew = 0; st("S-REW", "ok"); }
+            @Override public void onFailedToReceiveAd(Ad ad) {
+                sRewReady = false; fsRew++;
+                st("S-REW", "fail#" + fsRew + " " + err(ad));
+                handler.postDelayed(() -> loadStartRew(), retryDelay(fsRew));
+            }
+        });
+    }
+
+    // ---------- showing ----------
+
+    private void fullScreenDone(boolean unity, Runnable done) {
+        showingAd = false;
+        lastFullScreenAt = SystemClock.elapsedRealtime();
+        if (unity) loadUnityInt(); else loadStartInt();
+        if (done != null) done.run();
+    }
+
+    // Unity first, Start.io second. Returns false when no ad is ready.
+    private boolean showInterstitialAny(final Runnable done) {
+        if (uIntReady) {
+            uIntReady = false;
+            showingAd = true;
+            final boolean[] fin = {false};
+            UnityAds.show(this, UNITY_INTERSTITIAL, new UnityAdsShowOptions(), new IUnityAdsShowListener() {
+                @Override public void onUnityAdsShowFailure(String id, UnityAds.UnityAdsShowError e, String m) {
+                    st("U-INT", "show fail " + e + " " + m);
+                    if (!fin[0]) { fin[0] = true; runOnUiThread(() -> fullScreenDone(true, done)); }
+                }
+                @Override public void onUnityAdsShowStart(String id) { st("U-INT", "shown"); }
+                @Override public void onUnityAdsShowClick(String id) { }
+                @Override public void onUnityAdsShowComplete(String id, UnityAds.UnityAdsShowCompletionState s) {
+                    if (!fin[0]) { fin[0] = true; runOnUiThread(() -> fullScreenDone(true, done)); }
+                }
+            });
+            return true;
         }
-        StartAppAd ad = appOpen;
-        appOpenReady = false;
-        showingAd = true;
-        boolean started = ad.showAd(new AdDisplayListener() {
-            @Override public void adHidden(Ad a) { Log.d(TAG, "APPOPEN hidden"); finish_(); }
-            @Override public void adNotDisplayed(Ad a) { Log.e(TAG, "APPOPEN not displayed: " + err(a)); finish_(); }
-            @Override public void adDisplayed(Ad a) { Log.d(TAG, "APPOPEN displayed"); }
-            @Override public void adClicked(Ad a) { Log.d(TAG, "APPOPEN clicked"); }
-            private void finish_() {
-                showingAd = false;
-                lastFullScreenAt = SystemClock.elapsedRealtime();
-                loadAppOpen();
-            }
-        });
-        if (!started) { showingAd = false; loadAppOpen(); }
+        if (sIntReady) {
+            sIntReady = false;
+            showingAd = true;
+            final boolean[] fin = {false};
+            boolean started = sInt.showAd(new AdDisplayListener() {
+                @Override public void adHidden(Ad a) { end(); }
+                @Override public void adNotDisplayed(Ad a) { st("S-INT", "not displayed " + err(a)); end(); }
+                @Override public void adDisplayed(Ad a) { st("S-INT", "shown"); }
+                @Override public void adClicked(Ad a) { }
+                private void end() {
+                    if (fin[0]) return;
+                    fin[0] = true;
+                    fullScreenDone(false, done);
+                }
+            });
+            if (!started) { fin[0] = true; showingAd = false; loadStartInt(); return false; }
+            return true;
+        }
+        if (unityInit && fuInt > 0) loadUnityInt();
+        return false;
     }
+
+    private boolean showRewardedAny(final String safe) {
+        if (uRewReady) {
+            uRewReady = false;
+            showingAd = true;
+            final boolean[] fin = {false};
+            UnityAds.show(this, UNITY_REWARDED, new UnityAdsShowOptions(), new IUnityAdsShowListener() {
+                @Override public void onUnityAdsShowFailure(String id, UnityAds.UnityAdsShowError e, String m) {
+                    st("U-REW", "show fail " + e + " " + m);
+                    if (fin[0]) return;
+                    fin[0] = true;
+                    runOnUiThread(() -> {
+                        showingAd = false;
+                        js("window.onRewardFail && window.onRewardFail()");
+                        loadUnityRew();
+                    });
+                }
+                @Override public void onUnityAdsShowStart(String id) { st("U-REW", "shown"); }
+                @Override public void onUnityAdsShowClick(String id) { }
+                @Override public void onUnityAdsShowComplete(String id, UnityAds.UnityAdsShowCompletionState s) {
+                    if (fin[0]) return;
+                    fin[0] = true;
+                    final boolean earned = s == UnityAds.UnityAdsShowCompletionState.COMPLETED;
+                    runOnUiThread(() -> {
+                        showingAd = false;
+                        lastFullScreenAt = SystemClock.elapsedRealtime();
+                        if (earned) js("window.onReward && window.onReward('" + safe + "')");
+                        else js("window.onRewardFail && window.onRewardFail()");
+                        loadUnityRew();
+                    });
+                }
+            });
+            return true;
+        }
+        if (sRewReady) {
+            sRewReady = false;
+            showingAd = true;
+            final boolean[] earned = {false};
+            final boolean[] fin = {false};
+            sRew.setVideoListener(new VideoListener() {
+                @Override public void onVideoCompleted() { earned[0] = true; }
+            });
+            boolean started = sRew.showAd(new AdDisplayListener() {
+                @Override public void adHidden(Ad a) {
+                    if (fin[0]) return;
+                    fin[0] = true;
+                    showingAd = false;
+                    lastFullScreenAt = SystemClock.elapsedRealtime();
+                    if (earned[0]) js("window.onReward && window.onReward('" + safe + "')");
+                    else js("window.onRewardFail && window.onRewardFail()");
+                    loadStartRew();
+                }
+                @Override public void adNotDisplayed(Ad a) {
+                    if (fin[0]) return;
+                    fin[0] = true;
+                    st("S-REW", "not displayed " + err(a));
+                    showingAd = false;
+                    js("window.onRewardFail && window.onRewardFail()");
+                    loadStartRew();
+                }
+                @Override public void adDisplayed(Ad a) { st("S-REW", "shown"); }
+                @Override public void adClicked(Ad a) { }
+            });
+            if (!started) { fin[0] = true; showingAd = false; loadStartRew(); return false; }
+            return true;
+        }
+        if (unityInit && fuRew > 0) loadUnityRew();
+        return false;
+    }
+
+    // Return ad: only when the player comes back, never on top of another ad,
+    // and not more than once every few minutes
+    private void showReturnAd() {
+        boolean cooled = lastFullScreenAt == 0
+                || SystemClock.elapsedRealtime() - lastFullScreenAt > RETURN_AD_COOLDOWN_MS;
+        if (showingAd || !cooled) return;
+        showInterstitialAny(null);
+    }
+
+    // ---------- JavaScript bridge ----------
+
+    private class Bridge {
+        @JavascriptInterface
+        public boolean isOnline() {
+            return online();
+        }
+
+        // Start.io shows its own consent dialog where the law needs one
+        @JavascriptInterface
+        public boolean privacyRequired() {
+            return false;
+        }
+
+        @JavascriptInterface
+        public void showPrivacy() { }
+
+        @JavascriptInterface
+        public void setBannerVisible(final boolean visible) {
+            runOnUiThread(() -> bannerBox.setVisibility(visible ? View.VISIBLE : View.GONE));
+        }
+
+        @JavascriptInterface
+        public void showInterstitial() {
+            runOnUiThread(() -> {
+                boolean started = showInterstitialAny(
+                        () -> js("window.continueAfterInterstitial && window.continueAfterInterstitial()"));
+                if (!started) {
+                    js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void showRewarded(final String tag) {
+            // only the tags the game really uses are passed back to JavaScript
+            final String safe = "daily".equals(tag) ? "daily" : "bullet";
+            runOnUiThread(() -> {
+                if (!showRewardedAny(safe)) {
+                    js("window.onRewardFail && window.onRewardFail()");
+                }
+            });
+        }
+    }
+
+    // ---------- activity lifecycle ----------
 
     @Override
     protected void onStart() {
         super.onStart();
         if (wasAway) {
             wasAway = false;
-            showAppOpen();
+            showReturnAd();
         }
     }
 
@@ -366,6 +503,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (unityBanner != null) unityBanner.destroy();
         web.destroy();
         super.onDestroy();
     }
