@@ -8,6 +8,8 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
@@ -16,6 +18,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import com.startapp.sdk.ads.banner.Banner;
 import com.startapp.sdk.ads.banner.BannerListener;
@@ -31,11 +34,15 @@ public class MainActivity extends Activity {
     // Start.io App ID (portal.start.io). Set TEST_ADS to true only while testing.
     private static final String START_IO_APP_ID = "211611742";
     private static final boolean TEST_ADS = false;
+    // Small status line at the bottom of the screen. Set to false once ads work.
+    private static final boolean SHOW_DEBUG = true;
     private static final long APP_OPEN_COOLDOWN_MS = 3 * 60 * 1000L;
 
     private static final String TAG = "CanShooterAds";
 
     private WebView web;
+    private TextView dbg;
+    private final Map<String, String> dbgMap = new LinkedHashMap<>();
     private Banner banner;
     private StartAppAd interstitial, rewarded, appOpen;
     private boolean interstitialReady, rewardedReady, appOpenReady;
@@ -68,13 +75,25 @@ public class MainActivity extends Activity {
 
         banner = new Banner(this);
         banner.setBannerListener(new BannerListener() {
-            @Override public void onReceiveAd(View v) { Log.d(TAG, "BANNER received"); }
-            @Override public void onFailedToReceiveAd(View v) { Log.e(TAG, "BANNER failed to load"); }
-            @Override public void onImpression(View v) { Log.d(TAG, "BANNER impression"); }
+            @Override public void onReceiveAd(View v) { Log.d(TAG, "BANNER received"); st("BANNER", "ok"); }
+            @Override public void onFailedToReceiveAd(View v) { Log.e(TAG, "BANNER failed to load"); st("BANNER", "FAILED"); }
+            @Override public void onImpression(View v) { Log.d(TAG, "BANNER impression"); st("BANNER", "shown"); }
             @Override public void onClick(View v) { Log.d(TAG, "BANNER clicked"); }
         });
         layout.addView(banner, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (SHOW_DEBUG) {
+            dbg = new TextView(this);
+            dbg.setTextSize(10);
+            dbg.setTextColor(0xFFFFFFFF);
+            dbg.setBackgroundColor(0xAA000000);
+            dbg.setSingleLine(false);
+            dbg.setMaxLines(3);
+            layout.addView(dbg, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            st("INIT", "testAds=" + TEST_ADS + " id=" + START_IO_APP_ID);
+        }
 
         setContentView(layout);
         web.loadUrl("file:///android_asset/index.html");
@@ -200,6 +219,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void st(final String key, final String val) {
+        if (!SHOW_DEBUG) return;
+        runOnUiThread(() -> {
+            dbgMap.put(key, val);
+            StringBuilder b = new StringBuilder();
+            for (Map.Entry<String, String> e : dbgMap.entrySet()) {
+                if (b.length() > 0) b.append("  |  ");
+                b.append(e.getKey()).append(": ").append(e.getValue());
+            }
+            if (dbg != null) dbg.setText(b.toString());
+        });
+    }
+
     private static String err(Ad ad) {
         return ad == null ? "null ad" : String.valueOf(ad.getErrorMessage());
     }
@@ -211,14 +243,15 @@ public class MainActivity extends Activity {
 
     private void loadInterstitial() {
         interstitialReady = false;
-        Log.d(TAG, "INTERSTITIAL load requested");
+        Log.d(TAG, "INTERSTITIAL load requested"); st("INT", "loading");
         interstitial = new StartAppAd(this);
         interstitial.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { interstitialReady = true; failInterstitial = 0; Log.d(TAG, "INTERSTITIAL received"); }
+            @Override public void onReceiveAd(Ad ad) { interstitialReady = true; failInterstitial = 0; Log.d(TAG, "INTERSTITIAL received"); st("INT", "ok"); }
             @Override public void onFailedToReceiveAd(Ad ad) {
                 interstitialReady = false;
                 failInterstitial++;
                 Log.e(TAG, "INTERSTITIAL failed (#" + failInterstitial + "): " + err(ad));
+                st("INT", "fail#" + failInterstitial + " " + err(ad));
                 handler.postDelayed(() -> loadInterstitial(), retryDelay(failInterstitial));
             }
         });
@@ -226,14 +259,15 @@ public class MainActivity extends Activity {
 
     private void loadRewarded() {
         rewardedReady = false;
-        Log.d(TAG, "REWARDED load requested");
+        Log.d(TAG, "REWARDED load requested"); st("REW", "loading");
         rewarded = new StartAppAd(this);
         rewarded.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { rewardedReady = true; failRewarded = 0; Log.d(TAG, "REWARDED received"); }
+            @Override public void onReceiveAd(Ad ad) { rewardedReady = true; failRewarded = 0; Log.d(TAG, "REWARDED received"); st("REW", "ok"); }
             @Override public void onFailedToReceiveAd(Ad ad) {
                 rewardedReady = false;
                 failRewarded++;
                 Log.e(TAG, "REWARDED failed (#" + failRewarded + "): " + err(ad));
+                st("REW", "fail#" + failRewarded + " " + err(ad));
                 handler.postDelayed(() -> loadRewarded(), retryDelay(failRewarded));
             }
         });
@@ -244,11 +278,12 @@ public class MainActivity extends Activity {
         Log.d(TAG, "APPOPEN load requested");
         appOpen = new StartAppAd(this);
         appOpen.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { appOpenReady = true; failAppOpen = 0; Log.d(TAG, "APPOPEN received"); }
+            @Override public void onReceiveAd(Ad ad) { appOpenReady = true; failAppOpen = 0; Log.d(TAG, "APPOPEN received"); st("OPEN", "ok"); }
             @Override public void onFailedToReceiveAd(Ad ad) {
                 appOpenReady = false;
                 failAppOpen++;
                 Log.e(TAG, "APPOPEN failed (#" + failAppOpen + "): " + err(ad));
+                st("OPEN", "fail#" + failAppOpen + " " + err(ad));
                 handler.postDelayed(() -> loadAppOpen(), retryDelay(failAppOpen));
             }
         });
