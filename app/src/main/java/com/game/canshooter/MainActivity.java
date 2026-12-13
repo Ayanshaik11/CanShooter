@@ -26,7 +26,7 @@ public class MainActivity extends Activity {
 
     // Start.io App ID (portal.start.io). Set TEST_ADS to true only while testing.
     private static final String START_IO_APP_ID = "211611742";
-    private static final boolean TEST_ADS = true;
+    private static final boolean TEST_ADS = false;
     private static final long APP_OPEN_COOLDOWN_MS = 3 * 60 * 1000L;
 
     private WebView web;
