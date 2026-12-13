@@ -14,7 +14,7 @@ button:active{transform:translateY(4px);box-shadow:0 1px 0 #0a3a75}
 #sliders label{font-size:14px;font-weight:bold;display:block}
 input[type=range]{width:100%;height:34px;accent-color:#29d9ff}
 .top{position:absolute;top:10px;font-size:18px;padding:8px 14px}
-#menuBtn{left:12px}#soundBtn{right:12px}
+#menuBtn{left:12px}
 #hud{position:absolute;left:330px;width:300px;top:8px;text-align:center;font-size:22px;font-weight:bold;background:rgba(0,0,0,.55);border-radius:12px;padding:6px}
 #ammo{position:absolute;right:56px;bottom:146px;font-size:30px;letter-spacing:4px;color:#ffc107}
 .screen{position:absolute;inset:0;background:rgba(7,10,28,.9);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px}
@@ -38,26 +38,57 @@ h1{font-size:38px;color:#ffd54f;text-shadow:0 4px 0 #b36b00}
 #grid button small{display:block;font-size:11px;color:#ffd54f;height:14px}
 #grid button:disabled{background:#555;box-shadow:0 5px 0 #333;color:#999}
 .row{display:flex;gap:18px}
+#menu{gap:14px}
+#playBtn{width:340px;font-size:40px;padding:14px;border-radius:50px;background:linear-gradient(#5ee878,#168a34);box-shadow:0 7px 0 #0b5220}
+#playBtn small{display:block;font-size:19px}
+#dailyBtn{width:340px;background:linear-gradient(#ffb84d,#e66a00);box-shadow:0 5px 0 #8a3b00}
+#strip{width:900px;height:170px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x}
+#cells{position:relative;height:150px}
+.cell{position:absolute;top:20px;width:118px;height:110px;font-size:28px;padding:0}
+.cell small{display:block;font-size:18px;color:#ffd54f;height:22px}
+.cell.boss{background:linear-gradient(#ffd54f,#ef6c00)}.cell.now{background:linear-gradient(#5ee878,#168a34)}
+.cell:disabled{background:#555;box-shadow:0 5px 0 #333;color:#999}
+#nick{font-size:20px;padding:8px 14px;border-radius:10px;border:0;width:300px;text-align:center;user-select:text;-webkit-user-select:text}
+#settings{gap:9px}#settings button{width:300px;font-size:18px;padding:8px}
+.card{background:#18204a;border:2px solid #29d9ff;border-radius:18px;padding:22px 34px;max-width:560px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;font-size:20px;line-height:1.4}
+.card b{font-size:28px;color:#ffd54f}
+#offline{z-index:20;background:#070a1c;font-size:24px;text-align:center}
+#toast{display:none;position:absolute;left:50%;bottom:150px;transform:translateX(-50%);background:#000d;padding:10px 20px;border-radius:12px;z-index:30;white-space:nowrap}
 </style></head><body>
 <div id="stage">
   <canvas id="bg" width="960" height="480"></canvas>
+  <canvas id="splat" width="960" height="480"></canvas>
   <canvas id="gl" width="960" height="480"></canvas>
   <canvas id="top" width="960" height="480"></canvas>
   <div id="hud"></div><div id="ammo"></div>
-  <button class="top" id="menuBtn">☰ Levels</button>
-  <button class="top" id="soundBtn">🔊</button>
-  <div id="sliders">
+  <button class="top" id="menuBtn">⌂ Home</button>
+    <div id="sliders">
     <label>◀ Left / Right ▶<input type="range" id="yaw" min="-23" max="23" step="0.05" value="0"></label>
     <label>▼ Down / Up ▲<input type="range" id="pitch" min="-12" max="15" step="0.05" value="-3"></label>
   </div>
   <button id="fire">FIRE</button>
-  <div class="screen show" id="menu"><h1>🎯 CAN SHOOTER 3D</h1><div class="bar"><span id="wallet"></span><button id="dailyBtn"></button><button id="armoryBtn">🔫 Armory</button></div><div id="gift"></div><div id="grid"></div></div>
-  <div class="screen" id="armory"><h1>ARMORY</h1><div class="bar" id="money"></div><div id="guns"></div><button id="backBtn">◀ Back</button></div>
+  <div class="screen" id="menu">
+    <button class="top" id="setBtn" style="right:12px">⚙ Settings</button>
+    <h1>🎯 CAN SHOOTER 3D</h1>
+    <div class="bar"><span id="hello"></span><span id="wallet"></span></div>
+    <button id="playBtn">▶ PLAY<small id="playLevel"></small></button>
+    <button id="dailyBtn"></button>
+    <div class="row"><button id="mapBtn">🗺 Levels</button><button id="armoryBtn">🔫 Armory</button><button id="giftBtn">🎁 Gift</button></div>
+  </div>
+  <div class="screen" id="levels"><h1>LEVELS</h1><div id="strip"><div id="cells"></div></div><button class="back">◀ Back</button></div>
+  <div class="screen" id="settings"><h1>SETTINGS</h1><input id="nick" maxlength="14" placeholder="Your nickname">
+    <button id="vibBtn"></button><button id="musicBtn"></button><button id="sndBtn"></button><button id="howBtn">❓ Show tutorial again</button><button id="privacyBtn">🔒 Privacy choices</button><button class="back">◀ Back</button></div>
+  <div class="screen" id="daily"><div class="card"><b>🎁 <span id="dayText"></span></b><span id="giftText" style="font-size:44px"></span>
+    <button id="doubleBtn" style="background:linear-gradient(#5ee878,#168a34)"></button><button id="claimBtn">Claim</button></div></div>
+  <div class="screen" id="tip"><div class="card"><b id="tipTitle"></b><span id="tipText"></span><button id="tipBtn">Got it ▶</button></div></div>
+  <div class="screen" id="armory"><h1>ARMORY</h1><div class="bar" id="money"></div><div id="guns"></div><button class="back">◀ Back</button></div>
   <div class="screen" id="result">
     <h1 id="title"></h1><div id="stars"></div><p id="msg"></p>
     <div class="row"><button id="levelsBtn">Levels</button><button id="retryBtn">Restart</button><button id="moreBtn">+1 Bullet 🪙40</button><button id="watchAdBtn" style="background:linear-gradient(#43d66b,#16843a)">▶ Watch Ad +1 Bullet</button><button id="skipBtn">Skip 🪙150</button><button id="nextBtn">Next ▶</button></div>
   </div>
   <canvas id="fx" width="960" height="480"></canvas>
+  <div class="screen" id="offline"><h1>📡 No internet</h1><p>Please connect to the internet to play.<br>Turn on mobile data or Wi-Fi.</p></div>
+  <div id="toast"></div>
 </div>
 <script src="physics.js"></script>
 <script src="levels.js"></script>

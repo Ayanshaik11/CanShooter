@@ -156,17 +156,23 @@ function tone(freq,dur,type,vol,slide){
     o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+dur);}catch(e){}
 }
 function tune(list){list.forEach(function(f,i){setTimeout(function(){tone(f,.25,'triangle',.3);},i*140);});}
-function buzz(ms){if(navigator.vibrate)navigator.vibrate(ms);}
+function buzz(ms){if(vibOn&&navigator.vibrate)navigator.vibrate(ms);}
 
 // ---------- level rules ----------
 var SHIELD_Z=10,SHIELD_Y=1.75;
+// Levels 1-100 are hand-checked layouts. After that, the hardest ones repeat with every obstacle turned up.
+function entry(n){
+  if(n<=100)return LEVELS[n-1];
+  if(n%10===0)return LEVELS[[49,59,69,79,89,99][(n/10)%6]];
+  var i=50+(n*37)%49;if((i+1)%10===0)i++;return LEVELS[i];
+}
 function rules(n,daily){
-  var d=LEVELS[n-1],boss=!daily&&n%10===0,k=n/10;
+  var d=entry(n),boss=!daily&&n%10===0,k=n/10;
   var move=daily||(boss?k>=2:(n>=15&&n%4===3)||(n>=60&&n%2===1));
   var shield=daily||(boss?k>=3:(n>=25&&n%6===1)||(n>=70&&n%6===4));
   var bullets=boss?Math.max(4,d.par+1):daily||n<=60||move||shield?Math.max(3,d.par+1):Math.max(3,d.par);
   return {spec:d.s,par:d.par,sol:d.sol,boss:boss,bullets:bullets,
-    amp:move?Math.min(1.2,.5+n*.007):0,spd:.6+n*.006,shield:shield,sspd:1+n*.006,
+    amp:move?Math.min(1.2,.5+n*.007):0,spd:Math.min(1.4,.6+n*.006),shield:shield,sspd:Math.min(2,1+n*.006),
     sway:Math.min(.009,Math.max(0,n-20)*.00012)};
 }
 
@@ -196,38 +202,136 @@ function hud(){
   $('ammo').textContent=new Array(bullets+1).join('▮');
 }
 function start(n,isDaily){
-  if(window.AndroidAds)AndroidAds.setBannerVisible(false);
   level=n;daily=!!isDaily;R=rules(n,daily);world=World(buildCans(R.spec));bullet=null;bullets=R.bullets;used=0;
-  bits=[];texts=[];rings=[];confetti=[];t=0;pt=0;off=0;endT=0;state='play';bought=false;downCount=0;slow=0;hintPt=null;
+  bits=[];texts=[];rings=[];confetti=[];t=0;pt=0;off=0;endT=0;state='play';bought=false;downCount=0;slow=0;hintPt=null;leaks=[];paused=false;spl.clearRect(0,0,W,H);
   if(!daily&&store.get('fail'+n,0)>=2)hintPt=predict([R.sol[0],R.sol[1]]).p;
-  banner=R.boss?'👑 BOSS LEVEL':daily?'⚡ DAILY CHALLENGE':R.spec[2]&&R.spec[2].length?'STEEL CAN: it is heavy!':R.shield?'SHIELD DRONE: time your shot':R.amp?'MOVING TARGETS: aim ahead':n===1?'Aim, then press FIRE':'';
+  banner=R.boss?'👑 BOSS LEVEL':daily?'⚡ DAILY CHALLENGE':R.spec[2]&&R.spec[2].length?'STEEL CAN: it is heavy!':R.shield?'SHIELD DRONE: time your shot':R.amp?'MOVING TARGETS: aim ahead':'';
   if(hintPt)banner='HINT: try the blue marker';
   bannerT=2.5;
-  $('yaw').value=0;$('pitch').value=-3;hud();closeScreens();
+  $('yaw').value=0;$('pitch').value=-3;hud();closeScreens();tutorial();
 }
-function closeScreens(){['menu','result','armory'].forEach(function(i){$(i).classList.remove('show');});}
+function banner_(on){if(window.AndroidAds)AndroidAds.setBannerVisible(on);}
+function closeScreens(){banner_(false);['menu','levels','result','armory','settings','daily','tip'].forEach(function(i){$(i).classList.remove('show');});}
+// ---------- home ----------
+function totalStars(){var t=0;for(var i=1;i<=unlocked;i++)t+=starsOf(i);return t;}
 function menu(){
-  if(window.AndroidAds)AndroidAds.setBannerVisible(true);
-  state='menu';closeScreens();var g=$('grid');g.innerHTML='';var total=0,cur;
-  for(var i=1;i<=TOTAL_LEVELS;i++){
-    var b=document.createElement('button'),s=starsOf(i);total+=s;b.disabled=i>unlocked;if(i%10===0)b.className='boss';
-    b.innerHTML=(i>unlocked?'🔒':i%10===0?'👑'+i:i)+'<small>'+'★★★'.slice(0,s)+'</small>';
-    b.onclick=start.bind(null,i,false);g.appendChild(b);if(i===unlocked)cur=b;
-  }
-  $('wallet').textContent='🪙 '+coins+'   ★ '+total+'/300';
-  $('dailyBtn').textContent=store.get('dailyDone',0)===today()?'⚡ Daily ✔':'⚡ Daily +150';
-  $('menu').classList.add('show');if(cur)g.scrollTop=cur.offsetTop-g.offsetTop-80;
+  state='menu';closeScreens();banner_(true);
+  $('hello').textContent=nick?'Hi, '+nick+'!':'Welcome, shooter!';
+  $('wallet').textContent='🪙 '+coins+'   ★ '+totalStars();
+  $('playLevel').textContent='LEVEL '+unlocked+(unlocked%10===0?'  👑':'');
+  $('dailyBtn').textContent=store.get('dailyDone',0)===today()?'⚡ Daily Challenge ✔':'⚡ Daily Challenge  +150 🪙';
+  $('giftBtn').style.display=store.get('loginDay',0)===today()?'none':'';
+  $('menu').classList.add('show');
 }
+// ---------- endless horizontal level strip (only visible buttons are built) ----------
+var CELL=132;
+function drawStrip(){
+  var s=$('strip'),n=unlocked+30,first=Math.max(1,Math.floor(s.scrollLeft/CELL)-1),lastN=Math.min(n,first+10),inner=$('cells');
+  inner.style.width=n*CELL+'px';inner.innerHTML='';
+  for(var i=first;i<=lastN;i++){
+    var b=document.createElement('button'),st=starsOf(i);b.disabled=i>unlocked;
+    b.className='cell'+(i%10===0?' boss':'')+(i===unlocked?' now':'');b.style.left=(i-1)*CELL+6+'px';
+    b.innerHTML=(i>unlocked?'🔒 ':i%10===0?'👑 ':'')+i+'<small>'+'★★★'.slice(0,st)+'</small>';
+    b.onclick=start.bind(null,i,false);inner.appendChild(b);
+  }
+}
+function levels(){
+  state='menu';closeScreens();banner_(true);$('levels').classList.add('show');drawStrip();
+  $('strip').scrollLeft=Math.max(0,(unlocked-3)*CELL);drawStrip();
+}
+// ---------- daily reward ----------
+var gift=0,giftRun=1;
 function dailyReward(){
   var d=today(),last=store.get('loginDay',0);if(last===d)return;
   var y=new Date();y.setDate(y.getDate()-1);
-  var days=last===y.getFullYear()*10000+(y.getMonth()+1)*100+y.getDate()?store.get('loginRun',0)+1:1;
-  var gift=50+25*Math.min(days-1,6);addCoins(gift);store.set('loginDay',d);store.set('loginRun',days);
-  $('gift').textContent='🎁 Day '+days+' reward: +'+gift+' coins';setTimeout(function(){$('gift').textContent='';},5000);
+  giftRun=last===y.getFullYear()*10000+(y.getMonth()+1)*100+y.getDate()?store.get('loginRun',0)+1:1;
+  gift=50+25*Math.min(giftRun-1,6);
+  $('dayText').textContent='Day '+giftRun+' reward';$('giftText').textContent='🪙 '+gift;
+  $('doubleBtn').textContent='▶ Watch Ad: get 🪙 '+gift*2;$('daily').classList.add('show');
 }
+function claim(mult){
+  if(store.get('loginDay',0)===today())return;
+  addCoins(gift*mult);store.set('loginDay',today());store.set('loginRun',giftRun);tune([523,784,1046]);menu();
+}
+// ---------- rewarded ads ----------
+var waiting=null;
+function watchAd(tag){
+  if(!window.AndroidAds){toast('Ads work only in the app');return;}
+  waiting=tag;AndroidAds.showRewarded(tag);
+}
+window.onReward=function(tag){
+  if(tag!==waiting)return;waiting=null;
+  if(tag==='daily')claim(2);
+  if(tag==='bullet'&&state==='end'&&!bought){bought=true;bullets=1;state='play';endT=0;closeScreens();hud();}
+};
+window.onRewardFail=function(){waiting=null;toast('Ad not ready yet. Try again in a moment.');};
+var toastT=0;
+function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toastT);toastT=setTimeout(function(){$('toast').style.display='none';},2500);}
+// ---------- interstitial: after every 3rd finished game, never more than once a minute ----------
+var games=0,lastAd=0,after=null;
+function thenAd(go){
+  if(window.AndroidAds&&games>=3&&Date.now()-lastAd>60000){games=0;lastAd=Date.now();after=go;AndroidAds.showInterstitial();}else go();
+}
+window.continueAfterInterstitial=function(){var f=after;after=null;if(f)f();};
+// ---------- first-time tutorial and tips (the game pauses while one is open) ----------
+var paused=false,tips=[];
+var TIPS={
+  aim:['🎯 How to aim','The RED TARGET shows where your bullet will land. Move it with the two sliders, or drag on the screen.'],
+  fire:['🔫 Fire','Press FIRE to shoot. Knock every can OFF the table. The yellow bars are your bullets.'],
+  stars:['★ Stars','Hit low to topple a whole stack. Use fewer bullets to earn 3 stars.'],
+  move:['↔ Why is the table moving?','These are moving targets. The bullet needs a moment to fly, so shoot slightly AHEAD of the cans.'],
+  shield:['🛡 What is the red line?','The grey bar with a red line is a SHIELD DRONE. It blocks bullets. Wait until it moves away. The target turns ORANGE when blocked.'],
+  steel:['🥫 Steel can','Gold-striped cans are heavy. Hit them low or hit them twice.'],
+  boss:['👑 Boss level','A bigger stack with extra bullets. Break the base first.'],
+  sway:['✋ Hand shake','Your aim now drifts a little. Fire when the target is where you want it.']};
+function tutorial(){
+  var want=['aim','fire','stars'];
+  if(R.boss)want.push('boss');if(R.amp)want.push('move');if(R.shield)want.push('shield');
+  if(R.spec[2]&&R.spec[2].length)want.push('steel');if(R.sway)want.push('sway');
+  tips=want.filter(function(k){return !store.get('tip_'+k,0);});nextTip();
+}
+function nextTip(){
+  var k=tips.shift();
+  if(!k){paused=false;$('tip').classList.remove('show');return;}
+  paused=true;store.set('tip_'+k,1);$('tipTitle').textContent=TIPS[k][0];$('tipText').textContent=TIPS[k][1];$('tip').classList.add('show');
+}
+// ---------- settings ----------
+var nick='';try{nick=localStorage.getItem('nick')||'';}catch(e){}
+function settings(){
+  state='menu';closeScreens();banner_(true);$('settings').classList.add('show');$('nick').value=nick;toggles();
+  $('privacyBtn').style.display=window.AndroidAds&&AndroidAds.privacyRequired()?'':'none';
+}
+function toggles(){
+  $('vibBtn').textContent='📳 Vibration: '+(vibOn?'ON':'OFF');
+  $('musicBtn').textContent='🎵 Music: '+(musicOn?'ON':'OFF');
+  $('sndBtn').textContent='🔊 Sound: '+(soundOn?'ON':'OFF');
+}
+// ---------- background music (generated, no files) ----------
+var TUNE=[262,330,392,330,440,392,330,294,262,330,392,523,440,392,294,330],beat=0,hidden=false;
+setInterval(function(){
+  if(!musicOn||hidden||offline)return;
+  var was=soundOn;soundOn=1;var f=TUNE[beat%TUNE.length];
+  tone(f,.3,'sine',.05);if(beat%4===0)tone(f/2,.6,'triangle',.06);
+  soundOn=was;beat++;
+},320);
+window.appPause=function(){hidden=true;if(ac&&ac.suspend)ac.suspend();};
+window.appResume=function(){hidden=false;if(ac&&ac.resume)ac.resume();};
+// ---------- internet is required ----------
+var offline=false;
+function checkNet(){
+  offline=window.AndroidAds?!AndroidAds.isOnline():navigator.onLine===false;
+  $('offline').classList.toggle('show',offline);
+}
+setInterval(checkNet,1500);
+// ---------- Android back button ----------
+window.onBack=function(){
+  if(offline)return false;
+  if($('tip').classList.contains('show')){tips=[];nextTip();return true;}
+  if($('menu').classList.contains('show'))return false;
+  menu();return true;
+};
 function armory(){
-  if(window.AndroidAds)AndroidAds.setBannerVisible(true);
-  state='menu';closeScreens();$('armory').classList.add('show');$('money').textContent='🪙 '+coins;
+  state='menu';closeScreens();banner_(true);$('armory').classList.add('show');$('money').textContent='🪙 '+coins;
   var g=$('guns');g.innerHTML='';
   WEAPONS.forEach(function(w,i){
     var own=i===0||store.get('own'+i,0),b=document.createElement('button'),c=w.neon.map(function(v){return Math.round(v*255);}).join(',');
@@ -238,8 +342,7 @@ function armory(){
   });
 }
 function finish(win){
-  if(window.AndroidAds)AndroidAds.setBannerVisible(false);
-  state='end';var stars=0,reward=0,msg;
+  state='end';games++;var stars=0,reward=0,msg;
   if(win){
     stars=used<=R.par?3:used===R.par+1?2:1;streak++;
     if(daily){reward=store.get('dailyDone',0)===today()?0:150;store.set('dailyDone',today());}
@@ -247,7 +350,7 @@ function finish(win){
       var old=starsOf(level);
       reward=old?5+10*Math.max(0,stars-old):20+10*stars+(R.boss?100:0);
       store.set('st'+level,Math.max(old,stars));store.set('fail'+level,0);
-      unlocked=Math.max(unlocked,Math.min(TOTAL_LEVELS,level+1));store.set('unlocked',unlocked);
+      unlocked=Math.max(unlocked,level+1);store.set('unlocked',unlocked);
     }
     var bonus=3*Math.min(10,streak-1);reward=Math.round((reward+bonus)*WEAPONS[weapon].coin);addCoins(reward);
     msg='+'+reward+' 🪙'+(streak>1?'   🔥 '+streak+' win streak':'')+(stars<3?'   •  Use '+R.par+' bullets for ★★★':'');
@@ -262,11 +365,11 @@ function finish(win){
   $('title').textContent=win?(daily?'CHALLENGE DONE!':R.boss?'👑 BOSS DEFEATED!':'LEVEL '+level+' CLEARED!'):'FAILED!';
   $('stars').innerHTML=win?[1,2,3].map(function(i){return '<span style="'+(i>stars?'color:#555':'')+'">★</span>';}).join(''):'';
   $('msg').textContent=msg;
-  $('nextBtn').style.display=win&&!daily&&level<TOTAL_LEVELS?'':'none';
+  $('nextBtn').style.display=win&&!daily?'':'none';
   $('moreBtn').style.display=!win&&!bought&&coins>=40?'':'none';
   $('watchAdBtn').style.display=!win&&!bought?'':'none';
-  $('skipBtn').style.display=!win&&!daily&&level===unlocked&&level<TOTAL_LEVELS&&store.get('fail'+level,0)>=4&&coins>=150?'':'none';
-  $('result').classList.add('show');
+  $('skipBtn').style.display=!win&&!daily&&level===unlocked&&store.get('fail'+level,0)>=4&&coins>=150?'':'none';
+  $('result').classList.add('show');banner_(true);
 }
 function fire(){
   if(state!=='play'||bullet||bullets<=0)return;
@@ -275,9 +378,26 @@ function fire(){
   tone(1400,.22,'sawtooth',.25,60);tone(140,.18,'square',.3,40);buzz(30);
 }
 function sparks(p,col,n){for(var i=0;i<n;i++)bits.push({p:p.slice(),v:[(Math.random()-.5)*9,Math.random()*6,-Math.random()*6],life:.25+Math.random()*.5,col:col,size:.04+Math.random()*.07});}
+var spl=$('splat').getContext('2d'),leaks=[];
+function splash(x,y,col,size){
+  spl.fillStyle=col;spl.globalAlpha=.75;
+  spl.beginPath();spl.arc(x,y,size,0,7);spl.fill();
+  for(var i=0;i<7;i++){var a=Math.random()*7,d=size*(1+Math.random()*1.6);spl.beginPath();spl.arc(x+Math.cos(a)*d,y+Math.sin(a)*d,size*(.12+Math.random()*.25),0,7);spl.fill();}
+  if(Math.random()<.5){spl.fillRect(x-size*.18,y,size*.36,size*(1.5+Math.random()*2.5));}   // drip
+  spl.globalAlpha=1;
+}
+function drop(p,v,col,size){bits.push({p:p.slice(),v:v,life:.9+Math.random()*.5,col:col,size:size,juice:true});}
+function juiceBurst(can,point){
+  var k=JUICE[can.color],col=hex(k[3]);
+  for(var i=0;i<70;i++)drop(point,[(Math.random()-.5)*8,Math.random()*6-1,(Math.random()-.35)*14],col,.05+Math.random()*.09);
+  var s=screen2d(point);for(var j=0;j<6;j++)splash(s[0]+(Math.random()-.5)*220,s[1]-Math.random()*130+20,k[3],5+Math.random()*13);
+  leaks.push({can:can,hole:can.holes[can.holes.length-1],col:col,time:1.6});
+}
+function hex(h){return [1,3,5].map(function(i){return parseInt(h.substr(i,2),16)/255;});}
 function screen2d(p){var s=F/p[2];return [W/2+p[0]*s,HOR-(p[1]-CAMY)*s];}
 function popup(txt,p,col){var s=screen2d(p);texts.push({s:txt,x:s[0],y:s[1],life:1,col:col});}
 function update(real){
+  if(paused||offline||hidden)return;
   var dt=real;if(slow>0){slow-=real;dt=real*.35;}
   t+=real;kick=Math.max(0,kick-real*5);shake=Math.max(0,shake-real*3);bannerT-=real;
   texts.forEach(function(x){x.y-=45*real;x.life-=real;});texts=texts.filter(function(x){return x.life>0;});
@@ -293,7 +413,7 @@ function update(real){
     if(hitsShield(prev,p,bt)){sparks(p,[.3,.9,1],20);popup('BLOCKED!',p,'#29d9ff');tone(200,.25,'square',.3,90);buzz(40);bullet=null;}
     else if(h){
       var last=left()===1;strike(world,h,bullet.v,WEAPONS[weapon].power);
-      sparks(h.point,[1,.85,.3],36);sparks(h.point,[1,1,1],10);var s=screen2d(h.point);rings.push({x:s[0],y:s[1],r:8,life:1});
+      sparks(h.point,[1,.85,.3],18);juiceBurst(h.can,h.point);var s=screen2d(h.point);rings.push({x:s[0],y:s[1],r:8,life:1});
       shake=1;if(last)slow=.9;if(h.can.heavy)popup('CLANG!',h.point,'#cfd8dc');
       tone(h.can.heavy?500:1100,.35,'triangle',.35,300);buzz(60);bullet=null;
     }
@@ -313,7 +433,16 @@ function update(real){
     shotDown+=down-downCount;downCount=down;tone(500+shotDown*120,.15,'square',.12);
     popup(shotDown>=4?'UNSTOPPABLE! x'+shotDown:shotDown===3?'TRIPLE!':shotDown===2?'DOUBLE!':'+1',[off,2.5+shotDown*.3,TZ],'#ffd54f');
   }
-  bits.forEach(function(b){b.v[1]-=GRAV*dt;b.p=add(b.p,mul(b.v,dt));b.life-=dt;});
+  leaks.forEach(function(l){
+    l.time-=dt;if(l.can.gone||!l.hole)return;
+    var n=rot(l.can.R,l.hole.n),p=add(l.can.p,rot(l.can.R,l.hole.p));
+    if(Math.random()<l.time)drop(p,[n[0]*2.5+(Math.random()-.5)*.4,n[1]*2.5,n[2]*2.5],l.col,.06);
+  });
+  leaks=leaks.filter(function(l){return l.time>0;});
+  bits.forEach(function(b){
+    b.v[1]-=GRAV*dt;b.p=add(b.p,mul(b.v,dt));b.life-=dt;
+    if(b.juice&&b.p[2]>17){var s=screen2d(b.p);splash(s[0],s[1],'rgb('+b.col.map(function(v){return Math.round(v*255);})+')',2+b.size*50);b.life=0;}
+  });
   bits=bits.filter(function(b){return b.life>0;});
   hud();
   var clear=left()===0;
@@ -357,7 +486,7 @@ function render(){
     if(k.p[1]>0&&k.p[1]<1&&Math.abs(k.p[0]-off)<TABLE_HW&&Math.abs(k.p[2]-TZ)<TABLE_HD)draw(DISC,mat(I,[k.p[0],.006,k.p[2]],[1.25,1,1.15]),[0,0,0,.4],0,1);
   });
   gl.depthMask(true);
-  bits.forEach(function(b){draw(CUBE,mat(I,b.p,[b.size,b.size,b.size]),b.col,0,1);});
+  bits.forEach(function(b){if(b.juice)draw(DISC,mat(ALONG_Z,b.p,[b.size*1.4,1,b.size*1.7]),b.col,0,.75);else draw(CUBE,mat(I,b.p,[b.size,b.size,b.size]),b.col,0,1);});
   var a=angles(),aim=state==='play'?predict(a):{p:[0,1,TZ]};
   var muz=drawGun(sub(aim.p,[1.45,1.12,6]),kick,t);
   if(bullet){
@@ -390,44 +519,32 @@ $('top').onpointermove=function(e){
   drag={x:e.clientX,y:e.clientY};
 };
 $('fire').onpointerdown=fire;
-$('menuBtn').onclick=$('levelsBtn').onclick=$('backBtn').onclick=menu;
-$('retryBtn').onclick=function(){start(level,daily);};
-$('nextBtn').onclick=function(){
-  if(level%3===0 && window.AndroidAds){
-    window.AndroidAds.showInterstitial();
-  }else{
-    start(level+1,false);
-  }
-};
-window.continueAfterInterstitial=function(){
-  start(level+1,false);
-};
-window.rewardedAdUnavailable=function(){
-  var b=$('watchAdBtn');
-  b.textContent='Ad not ready — try again';
-  b.disabled=true;
-  setTimeout(function(){
-    b.textContent='▶ Watch Ad +1 Bullet';
-    b.disabled=false;
-  },2500);
-};
-window.rewardExtraBullet=function(){
-  if(state!=='end'||bought)return;
-  bought=true;
-  bullets=1;
-  state='play';
-  endT=0;
-  closeScreens();
-  hud();
-};
+$('menuBtn').onclick=menu;
+$('levelsBtn').onclick=function(){thenAd(levels);};
+$('retryBtn').onclick=function(){thenAd(function(){start(level,daily);});};
+$('nextBtn').onclick=function(){thenAd(function(){start(level+1,false);});};
+$('playBtn').onclick=function(){start(unlocked,false);};
+$('mapBtn').onclick=levels;
+$('strip').onscroll=drawStrip;
 $('armoryBtn').onclick=armory;
+$('giftBtn').onclick=dailyReward;
+$('claimBtn').onclick=function(){claim(1);};
+$('doubleBtn').onclick=function(){watchAd('daily');};
+$('watchAdBtn').onclick=function(){watchAd('bullet');};
 $('dailyBtn').onclick=function(){start(21+today()*7919%79,true);};
-$('watchAdBtn').onclick=function(){if(window.AndroidAds)AndroidAds.showRewarded();};
 $('moreBtn').onclick=function(){addCoins(-40);bought=true;bullets=1;state='play';endT=0;closeScreens();hud();};
 $('skipBtn').onclick=function(){addCoins(-150);unlocked=level+1;store.set('unlocked',unlocked);start(unlocked,false);};
-$('soundBtn').textContent=soundOn?'🔊':'🔇';
-$('soundBtn').onclick=function(){soundOn=soundOn?0:1;store.set('sound',soundOn);this.textContent=soundOn?'🔊':'🔇';};
+$('tipBtn').onclick=nextTip;
+$('setBtn').onclick=settings;
+$('nick').oninput=function(){nick=this.value.slice(0,14);try{localStorage.setItem('nick',nick);}catch(e){}};
+$('vibBtn').onclick=function(){vibOn=vibOn?0:1;store.set('vib',vibOn);toggles();buzz(80);};
+$('musicBtn').onclick=function(){musicOn=musicOn?0:1;store.set('music',musicOn);toggles();};
+$('sndBtn').onclick=function(){soundOn=soundOn?0:1;store.set('sound',soundOn);toggles();};
+$('howBtn').onclick=function(){Object.keys(TIPS).forEach(function(k){store.set('tip_'+k,0);});toast('Tutorial will show again');};
+$('privacyBtn').onclick=function(){AndroidAds.showPrivacy();};
+[].forEach.call(document.querySelectorAll('.back'),function(b){b.onclick=menu;});
 
 var lastT=0;
 function loop(now){var dt=Math.min(.033,(now-lastT)/1000)||0;lastT=now;update(dt);render();requestAnimationFrame(loop);}
-menu();dailyReward();menu();requestAnimationFrame(loop);
+var vibOn=store.get('vib',1),musicOn=store.get('music',1);
+menu();dailyReward();checkNet();requestAnimationFrame(loop);
