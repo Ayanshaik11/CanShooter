@@ -14,38 +14,27 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.LinearLayout;
 
-import com.google.android.gms.ads.AdError;
-import com.google.android.gms.ads.AdRequest;
-import com.google.android.gms.ads.AdSize;
-import com.google.android.gms.ads.AdView;
-import com.google.android.gms.ads.FullScreenContentCallback;
-import com.google.android.gms.ads.LoadAdError;
-import com.google.android.gms.ads.MobileAds;
-import com.google.android.gms.ads.appopen.AppOpenAd;
-import com.google.android.gms.ads.interstitial.InterstitialAd;
-import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
-import com.google.android.gms.ads.rewarded.RewardedAd;
-import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
-import com.google.android.ump.ConsentInformation;
-import com.google.android.ump.ConsentRequestParameters;
-import com.google.android.ump.UserMessagingPlatform;
+import com.startapp.sdk.ads.banner.Banner;
+import com.startapp.sdk.adsbase.Ad;
+import com.startapp.sdk.adsbase.StartAppAd;
+import com.startapp.sdk.adsbase.StartAppSDK;
+import com.startapp.sdk.adsbase.VideoListener;
+import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener;
+import com.startapp.sdk.adsbase.adlisteners.AdEventListener;
 
 public class MainActivity extends Activity {
 
-    // Your real AdMob units. NEVER tap your own real ads: it can get the account banned.
-    private static final String BANNER_ID       = "ca-app-pub-6567537003608637/7939215984";
-    private static final String INTERSTITIAL_ID = "ca-app-pub-6567537003608637/3886923357";
-    private static final String REWARDED_ID     = "ca-app-pub-6567537003608637/8097951902";
-    private static final String APP_OPEN_ID     = "ca-app-pub-6567537003608637/1420862916";
+    // Start.io App ID (portal.start.io). Set TEST_ADS to true only while testing.
+    private static final String START_IO_APP_ID = "211611742";
+    private static final boolean TEST_ADS = false;
+    private static final long APP_OPEN_COOLDOWN_MS = 3 * 60 * 1000L;
 
     private WebView web;
-    private AdView banner;
-    private InterstitialAd interstitial;
-    private RewardedAd rewarded;
-    private AppOpenAd appOpen;
-    private ConsentInformation consent;
-    private long appOpenLoadedAt;
-    private boolean adsStarted, showingAd, wasAway, loadingInterstitial, loadingRewarded, loadingAppOpen;
+    private Banner banner;
+    private StartAppAd interstitial, rewarded, appOpen;
+    private boolean interstitialReady, rewardedReady, appOpenReady;
+    private long lastFullScreenAt;
+    private boolean showingAd, wasAway;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -65,35 +54,18 @@ public class MainActivity extends Activity {
         layout.addView(web, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        banner = new AdView(this);
-        banner.setAdSize(AdSize.BANNER);
-        banner.setAdUnitId(BANNER_ID);
+        StartAppSDK.initParams(this, START_IO_APP_ID).setReturnAdsEnabled(false).init();
+        StartAppSDK.setTestAdsEnabled(TEST_ADS);
+
+        banner = new Banner(this);
         layout.addView(banner, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         setContentView(layout);
         web.loadUrl("file:///android_asset/index.html");
-        askConsentThenStartAds();
-    }
-
-    // Consent form (needed for users in Europe and the UK), then the ads SDK
-    private void askConsentThenStartAds() {
-        consent = UserMessagingPlatform.getConsentInformation(this);
-        consent.requestConsentInfoUpdate(this, new ConsentRequestParameters.Builder().build(),
-                () -> UserMessagingPlatform.loadAndShowConsentFormIfRequired(this, error -> startAds()),
-                error -> startAds());
-        startAds();   // uses the answer from last time, if there is one
-    }
-
-    private void startAds() {
-        if (adsStarted || !consent.canRequestAds()) return;
-        adsStarted = true;
-        MobileAds.initialize(this, status -> runOnUiThread(() -> {
-            banner.loadAd(new AdRequest.Builder().build());
-            loadInterstitial();
-            loadRewarded();
-            loadAppOpen();
-        }));
+        loadInterstitial();
+        loadRewarded();
+        loadAppOpen();
     }
 
     private boolean online() {
@@ -114,16 +86,14 @@ public class MainActivity extends Activity {
             return online();
         }
 
+        // Start.io shows its own consent dialog where the law needs one
         @JavascriptInterface
         public boolean privacyRequired() {
-            return consent != null && consent.getPrivacyOptionsRequirementStatus()
-                    == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED;
+            return false;
         }
 
         @JavascriptInterface
-        public void showPrivacy() {
-            runOnUiThread(() -> UserMessagingPlatform.showPrivacyOptionsForm(MainActivity.this, error -> { }));
-        }
+        public void showPrivacy() { }
 
         @JavascriptInterface
         public void setBannerVisible(boolean visible) {
@@ -133,24 +103,34 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void showInterstitial() {
             runOnUiThread(() -> {
-                if (interstitial == null) {
+                if (!interstitialReady) {
                     js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
                     loadInterstitial();
                     return;
                 }
-                InterstitialAd ad = interstitial;
-                interstitial = null;
-                ad.setFullScreenContentCallback(new FullScreenContentCallback() {
-                    @Override public void onAdDismissedFullScreenContent() { done(); }
-                    @Override public void onAdFailedToShowFullScreenContent(AdError e) { done(); }
+                StartAppAd ad = interstitial;
+                interstitialReady = false;
+                showingAd = true;
+                boolean started = ad.showAd(new AdDisplayListener() {
+                    private boolean finished;
+                    @Override public void adHidden(Ad a) { done(); }
+                    @Override public void adNotDisplayed(Ad a) { done(); }
+                    @Override public void adDisplayed(Ad a) { }
+                    @Override public void adClicked(Ad a) { }
                     private void done() {
+                        if (finished) return;
+                        finished = true;
                         showingAd = false;
+                        lastFullScreenAt = SystemClock.elapsedRealtime();
                         js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
                         loadInterstitial();
                     }
                 });
-                showingAd = true;
-                ad.show(MainActivity.this);
+                if (!started) {
+                    showingAd = false;
+                    js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
+                    loadInterstitial();
+                }
             });
         }
 
@@ -159,82 +139,99 @@ public class MainActivity extends Activity {
             // only the tags the game really uses are passed back to JavaScript
             final String safe = "daily".equals(tag) ? "daily" : "bullet";
             runOnUiThread(() -> {
-                if (rewarded == null) {
+                if (!rewardedReady) {
                     js("window.onRewardFail && window.onRewardFail()");
                     loadRewarded();
                     return;
                 }
-                RewardedAd ad = rewarded;
-                rewarded = null;
+                StartAppAd ad = rewarded;
+                rewardedReady = false;
                 final boolean[] earned = {false};
-                ad.setFullScreenContentCallback(new FullScreenContentCallback() {
-                    @Override public void onAdDismissedFullScreenContent() {
+                ad.setVideoListener(new VideoListener() {
+                    @Override public void onVideoCompleted() { earned[0] = true; }
+                });
+                showingAd = true;
+                boolean started = ad.showAd(new AdDisplayListener() {
+                    private boolean finished;
+                    @Override public void adHidden(Ad a) {
+                        if (finished) return;
+                        finished = true;
                         showingAd = false;
+                        lastFullScreenAt = SystemClock.elapsedRealtime();
                         if (earned[0]) js("window.onReward && window.onReward('" + safe + "')");
+                        else js("window.onRewardFail && window.onRewardFail()");
                         loadRewarded();
                     }
-                    @Override public void onAdFailedToShowFullScreenContent(AdError e) {
+                    @Override public void adNotDisplayed(Ad a) {
+                        if (finished) return;
+                        finished = true;
                         showingAd = false;
                         js("window.onRewardFail && window.onRewardFail()");
                         loadRewarded();
                     }
+                    @Override public void adDisplayed(Ad a) { }
+                    @Override public void adClicked(Ad a) { }
                 });
-                showingAd = true;
-                ad.show(MainActivity.this, reward -> earned[0] = true);
+                if (!started) {
+                    showingAd = false;
+                    js("window.onRewardFail && window.onRewardFail()");
+                    loadRewarded();
+                }
             });
         }
     }
 
     private void loadInterstitial() {
-        if (loadingInterstitial || interstitial != null) return;
-        loadingInterstitial = true;
-        InterstitialAd.load(this, INTERSTITIAL_ID, new AdRequest.Builder().build(),
-                new InterstitialAdLoadCallback() {
-                    @Override public void onAdLoaded(InterstitialAd ad) { interstitial = ad; loadingInterstitial = false; }
-                    @Override public void onAdFailedToLoad(LoadAdError e) { loadingInterstitial = false; }
-                });
+        interstitialReady = false;
+        interstitial = new StartAppAd(this);
+        interstitial.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
+            @Override public void onReceiveAd(Ad ad) { interstitialReady = true; }
+            @Override public void onFailedToReceiveAd(Ad ad) { interstitialReady = false; }
+        });
     }
 
     private void loadRewarded() {
-        if (loadingRewarded || rewarded != null) return;
-        loadingRewarded = true;
-        RewardedAd.load(this, REWARDED_ID, new AdRequest.Builder().build(),
-                new RewardedAdLoadCallback() {
-                    @Override public void onAdLoaded(RewardedAd ad) { rewarded = ad; loadingRewarded = false; }
-                    @Override public void onAdFailedToLoad(LoadAdError e) { loadingRewarded = false; }
-                });
+        rewardedReady = false;
+        rewarded = new StartAppAd(this);
+        rewarded.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, new AdEventListener() {
+            @Override public void onReceiveAd(Ad ad) { rewardedReady = true; }
+            @Override public void onFailedToReceiveAd(Ad ad) { rewardedReady = false; }
+        });
     }
 
     private void loadAppOpen() {
-        if (loadingAppOpen) return;
-        loadingAppOpen = true;
-        appOpen = null;
-        AppOpenAd.load(this, APP_OPEN_ID, new AdRequest.Builder().build(),
-                new AppOpenAd.AppOpenAdLoadCallback() {
-                    @Override public void onAdLoaded(AppOpenAd ad) {
-                        appOpen = ad;
-                        appOpenLoadedAt = SystemClock.elapsedRealtime();
-                        loadingAppOpen = false;
-                    }
-                    @Override public void onAdFailedToLoad(LoadAdError e) { loadingAppOpen = false; }
-                });
+        appOpenReady = false;
+        appOpen = new StartAppAd(this);
+        appOpen.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
+            @Override public void onReceiveAd(Ad ad) { appOpenReady = true; }
+            @Override public void onFailedToReceiveAd(Ad ad) { appOpenReady = false; }
+        });
     }
 
-    // App open ad: only when the player comes back to the game, never on top of another ad
+    // Shown only when the player comes back to the game, never on top of another ad,
+    // and not more than once every few minutes
     private void showAppOpen() {
-        boolean fresh = SystemClock.elapsedRealtime() - appOpenLoadedAt < 4 * 60 * 60 * 1000L;
-        if (appOpen == null || !fresh) {
-            if (adsStarted) loadAppOpen();
+        boolean cooled = lastFullScreenAt == 0
+                || SystemClock.elapsedRealtime() - lastFullScreenAt > APP_OPEN_COOLDOWN_MS;
+        if (!appOpenReady || !cooled || showingAd) {
+            if (!appOpenReady) loadAppOpen();
             return;
         }
-        AppOpenAd ad = appOpen;
-        appOpen = null;
-        ad.setFullScreenContentCallback(new FullScreenContentCallback() {
-            @Override public void onAdDismissedFullScreenContent() { showingAd = false; loadAppOpen(); }
-            @Override public void onAdFailedToShowFullScreenContent(AdError e) { showingAd = false; loadAppOpen(); }
-        });
+        StartAppAd ad = appOpen;
+        appOpenReady = false;
         showingAd = true;
-        ad.show(this);
+        boolean started = ad.showAd(new AdDisplayListener() {
+            @Override public void adHidden(Ad a) { finish_(); }
+            @Override public void adNotDisplayed(Ad a) { finish_(); }
+            @Override public void adDisplayed(Ad a) { }
+            @Override public void adClicked(Ad a) { }
+            private void finish_() {
+                showingAd = false;
+                lastFullScreenAt = SystemClock.elapsedRealtime();
+                loadAppOpen();
+            }
+        });
+        if (!started) { showingAd = false; loadAppOpen(); }
     }
 
     @Override
@@ -276,7 +273,6 @@ public class MainActivity extends Activity {
         super.onPause();
         web.evaluateJavascript("window.appPause && window.appPause()", null);
         web.onPause();
-        banner.pause();
     }
 
     @Override
@@ -284,12 +280,10 @@ public class MainActivity extends Activity {
         super.onResume();
         web.onResume();
         web.evaluateJavascript("window.appResume && window.appResume()", null);
-        banner.resume();
     }
 
     @Override
     protected void onDestroy() {
-        banner.destroy();
         web.destroy();
         super.onDestroy();
     }
