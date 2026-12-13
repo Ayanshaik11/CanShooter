@@ -6,6 +6,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.util.Log;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
@@ -24,6 +25,8 @@ import com.startapp.sdk.adsbase.adlisteners.AdEventListener;
 
 public class MainActivity extends Activity {
 
+    private static final String TAG = "CanShooterAds";
+
     // Start.io App ID (portal.start.io). Set TEST_ADS to true only while testing.
     private static final String START_IO_APP_ID = "211611742";
     private static final boolean TEST_ADS = false;
@@ -33,6 +36,7 @@ public class MainActivity extends Activity {
     private Banner banner;
     private StartAppAd interstitial, rewarded, appOpen;
     private boolean interstitialReady, rewardedReady, appOpenReady;
+    private boolean sdkReady;
     private long lastFullScreenAt;
     private boolean showingAd, wasAway;
 
@@ -54,18 +58,35 @@ public class MainActivity extends Activity {
         layout.addView(web, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        StartAppSDK.initParams(this, START_IO_APP_ID).setReturnAdsEnabled(false).init();
-        StartAppSDK.setTestAdsEnabled(TEST_ADS);
-
-        banner = new Banner(this);
-        layout.addView(banner, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
         setContentView(layout);
         web.loadUrl("file:///android_asset/index.html");
-        loadInterstitial();
-        loadRewarded();
-        loadAppOpen();
+
+        // Do not request ads until the Start.io SDK initialization callback fires.
+        StartAppSDK.setTestAdsEnabled(TEST_ADS);
+        Log.i(TAG, "Initializing Start.io SDK. testAds=" + TEST_ADS
+                + ", appIdConfigured=" + !START_IO_APP_ID.isEmpty());
+
+        StartAppSDK.initParams(this, START_IO_APP_ID)
+                .setReturnAdsEnabled(false)
+                .setCallback(new Runnable() {
+                    @Override
+                    public void run() {
+                        runOnUiThread(() -> {
+                            sdkReady = true;
+                            Log.i(TAG, "Start.io SDK initialization callback received; requesting ads.");
+
+                            banner = new Banner(MainActivity.this);
+                            layout.addView(banner, new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                            loadInterstitial();
+                            loadRewarded();
+                            loadAppOpen();
+                        });
+                    }
+                })
+                .init();
     }
 
     private boolean online() {
@@ -97,13 +118,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setBannerVisible(boolean visible) {
-            runOnUiThread(() -> banner.setVisibility(visible ? View.VISIBLE : View.GONE));
+            runOnUiThread(() -> {
+                if (banner != null) banner.setVisibility(visible ? View.VISIBLE : View.GONE);
+                else Log.d(TAG, "Banner visibility requested before banner initialization.");
+            });
         }
 
         @JavascriptInterface
         public void showInterstitial() {
             runOnUiThread(() -> {
-                if (!interstitialReady) {
+                if (!sdkReady || !interstitialReady) {
+                    Log.w(TAG, "Interstitial requested but not ready. sdkReady=" + sdkReady);
                     js("window.continueAfterInterstitial && window.continueAfterInterstitial()");
                     loadInterstitial();
                     return;
@@ -139,7 +164,8 @@ public class MainActivity extends Activity {
             // only the tags the game really uses are passed back to JavaScript
             final String safe = "daily".equals(tag) ? "daily" : "bullet";
             runOnUiThread(() -> {
-                if (!rewardedReady) {
+                if (!sdkReady || !rewardedReady) {
+                    Log.w(TAG, "Rewarded ad requested but not ready. sdkReady=" + sdkReady);
                     js("window.onRewardFail && window.onRewardFail()");
                     loadRewarded();
                     return;
@@ -183,28 +209,61 @@ public class MainActivity extends Activity {
 
     private void loadInterstitial() {
         interstitialReady = false;
+        if (!sdkReady) {
+            Log.w(TAG, "Skipping interstitial load: SDK is not initialized.");
+            return;
+        }
+        Log.d(TAG, "Loading interstitial ad.");
         interstitial = new StartAppAd(this);
         interstitial.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { interstitialReady = true; }
-            @Override public void onFailedToReceiveAd(Ad ad) { interstitialReady = false; }
+            @Override public void onReceiveAd(Ad ad) {
+                interstitialReady = true;
+                Log.i(TAG, "Interstitial ad loaded successfully.");
+            }
+            @Override public void onFailedToReceiveAd(Ad ad) {
+                interstitialReady = false;
+                Log.e(TAG, "Interstitial ad failed to load. Check SDK/network/account diagnostics.");
+            }
         });
     }
 
     private void loadRewarded() {
         rewardedReady = false;
+        if (!sdkReady) {
+            Log.w(TAG, "Skipping rewarded load: SDK is not initialized.");
+            return;
+        }
+        Log.d(TAG, "Loading rewarded video ad.");
         rewarded = new StartAppAd(this);
         rewarded.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { rewardedReady = true; }
-            @Override public void onFailedToReceiveAd(Ad ad) { rewardedReady = false; }
+            @Override public void onReceiveAd(Ad ad) {
+                rewardedReady = true;
+                Log.i(TAG, "Rewarded video ad loaded successfully.");
+            }
+            @Override public void onFailedToReceiveAd(Ad ad) {
+                rewardedReady = false;
+                Log.e(TAG, "Rewarded video ad failed to load. Check SDK/network/account diagnostics.");
+            }
         });
     }
 
     private void loadAppOpen() {
         appOpenReady = false;
+        if (!sdkReady) {
+            Log.w(TAG, "Skipping return ad load: SDK is not initialized.");
+            return;
+        }
+        Log.d(TAG, "Loading return/interstitial ad.");
         appOpen = new StartAppAd(this);
         appOpen.loadAd(StartAppAd.AdMode.AUTOMATIC, new AdEventListener() {
-            @Override public void onReceiveAd(Ad ad) { appOpenReady = true; }
-            @Override public void onFailedToReceiveAd(Ad ad) { appOpenReady = false; }
+            @Override public void onReceiveAd(Ad ad) {
+                appOpenReady = true;
+                Log.i(TAG, "Return/interstitial ad loaded successfully.");
+            }
+            @Override public void onFailedToReceiveAd(Ad ad) {
+                appOpenReady = false;
+                Log.e(TAG, "Return/interstitial ad failed to load.");
+            }
         });
     }
 
